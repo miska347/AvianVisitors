@@ -174,6 +174,17 @@ env -i HOME=/root LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin \
 [ -f /var/lib/avian-visitors/bundles-v1.enabled ] || \
   install -o root -g root -m 0644 /dev/null /var/lib/avian-visitors/bundles-v1.enabled
 
+# Provision included-art.revision (64 lowercase hex + newline = 65 bytes, root:$station_gid 0660)
+# Required by avian/api/bundle-runtime.php for /avian/api/bundle-assets.php and /avian/api/cutout.php
+chmod 0644 "${my_dir}/avian/frontend/dims.json" "${my_dir}/avian/frontend/masks.json"
+art_revision_state=/var/lib/avian-visitors/included-art.revision
+if [ ! -f "$art_revision_state" ] || [ "$(stat -c '%s' "$art_revision_state" 2>/dev/null || echo 0)" -ne 65 ]; then
+  art_rev=$(cat "${my_dir}/avian/frontend/dims.json" "${my_dir}/avian/frontend/masks.json" | sha256sum | awk '{print $1}')
+  install -o root -g "$station_gid" -m 0660 /dev/null "$art_revision_state"
+  printf '%s\n' "$art_rev" > "$art_revision_state"
+fi
+install -d -o "$USER" -g "$USER" -m 0755 /var/lib/avian-visitors/image-cache
+
 # Initialize admin auth state before rendering the Caddyfile
 /usr/local/sbin/avian-admin-control auth-state-init
 
