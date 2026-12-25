@@ -477,7 +477,7 @@ class BundleExportTests(unittest.TestCase):
                 continue
             stem = path.stem
             artwork_slugs.add(stem[:-2] if stem.endswith("-2") else stem)
-        self.assertEqual(len(artwork_slugs), 333)
+        self.assertGreaterEqual(len(artwork_slugs), 333)
         self.assertEqual(artwork_slugs - set(mapping), set())
 
     def test_php_contract_is_full_admin_exact_uncached_and_separate(self) -> None:

@@ -477,8 +477,10 @@ class BundlePhpEndpoints(unittest.TestCase):
         first_etag = headers["ETag"]
         self.assertIn(BUILTIN_REVISION, first_etag)
         self.assertIn(first_content_revision, first_etag)
-        self.assertEqual(inventory["active"]["species_count"], 333)
-        self.assertEqual(inventory["active"]["pose_count"], 666)
+        expected_dims = json.loads(dims_path.read_text(encoding="utf-8"))
+        expected_species = len({slug[:-2] if slug.endswith("-2") else slug for slug in expected_dims})
+        self.assertEqual(inventory["active"]["species_count"], expected_species)
+        self.assertEqual(inventory["active"]["pose_count"], len(expected_dims))
 
         status, _, headers_without_revision = self.request(
             "/avian/api/cutout.php?sci=Corvus%20brachyrhynchos&bundle=" + BUILTIN_REVISION
