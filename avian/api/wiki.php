@@ -59,7 +59,7 @@ function wikiLeadSentences(string $value): array
     // breaking common lead prose at abbreviations such as "U.S. as" or
     // "spp. coronata" without pretending to be a linguistic sentence parser.
     $parts = preg_split(
-        '/(?:(?<=[.!?])|(?<=[.!?]["”’\')\]]))\s+(?=["“‘\'(]?[A-Z0-9])/u',
+        '/(?:(?<=[.!?])|(?<=[.!?]["”’\')\]]))\s+(?=["“‘\'(]?[\p{Lu}0-9])/u',
         $flat,
         -1,
         PREG_SPLIT_NO_EMPTY
@@ -124,9 +124,9 @@ function wikiSupplement(string $expanded, string $lead): string
  * narrow so articles such as House Finch can still supply sourced appearance
  * prose without downloading or heuristically scraping an entire article.
  */
-function wikiDescriptionSection(string $title, $ctx): string
+function wikiDescriptionSection(string $title, $ctx, string $wikiHost = 'en.wikipedia.org'): string
 {
-    $sectionsUrl = 'https://en.wikipedia.org/w/api.php?' . http_build_query([
+    $sectionsUrl = 'https://' . $wikiHost . '/w/api.php?' . http_build_query([
         'action'        => 'parse',
         'format'        => 'json',
         'formatversion' => '2',
@@ -158,7 +158,7 @@ function wikiDescriptionSection(string $title, $ctx): string
         return '';
     }
 
-    $sectionUrl = 'https://en.wikipedia.org/w/api.php?' . http_build_query([
+    $sectionUrl = 'https://' . $wikiHost . '/w/api.php?' . http_build_query([
         'action'             => 'parse',
         'format'             => 'json',
         'formatversion'      => '2',
@@ -499,6 +499,32 @@ function distinctiveFieldMarks(string $source): array
     return array_column($chosen, 'sentence');
 }
 
+// Resolve the preferred Wikipedia language subdomain from AV_WIKI_LANG or
+// BirdNET-Pi's DATABASE_LANG setting, falling back to English.
+function wikiPreferredLang(string $confPath = '/etc/birdnet/birdnet.conf'): string
+{
+    $raw = getenv('AV_WIKI_LANG');
+    if (!is_string($raw) || trim($raw) === '') {
+        $raw = '';
+        if (is_readable($confPath) && !is_dir($confPath)) {
+            $lines = @file($confPath, FILE_IGNORE_NEW_LINES);
+            if (is_array($lines)) {
+                foreach ($lines as $line) {
+                    if (trim($line) === '' || str_starts_with(ltrim($line), '#')) {
+                        continue;
+                    }
+                    if (preg_match('/^\s*(?:export\s+)?DATABASE_LANG\s*=\s*(.*)$/', $line, $m) === 1) {
+                        $val = trim(preg_replace('/\s+#.*$/', '', $m[1]) ?? '');
+                        $raw = trim($val, " \t\n\r\0\x0B\"'");
+                    }
+                }
+            }
+        }
+    }
+    $lang = explode('_', strtolower(trim($raw)))[0];
+    return preg_match('/^[a-z]{2,3}$/', $lang) === 1 ? $lang : 'en';
+}
+
 $sci = trim((string)($_GET['sci'] ?? ''));
 if ($sci === '') {
     http_response_code(400);
@@ -515,30 +541,51 @@ $ua = getenv('AV_USER_AGENT') ?: 'AvianVisitors/1.0 (+https://github.com/Twarner
 $ctx = stream_context_create([
     'http' => ['header' => "User-Agent: $ua\r\n", 'timeout' => 8],
 ]);
-$url = 'https://en.wikipedia.org/w/api.php?' . http_build_query([
-    'action'        => 'query',
-    'format'        => 'json',
-    'formatversion' => '2',
-    'redirects'     => '1',
-    'prop'          => 'extracts|pageimages',
-    'exintro'       => '1',
-    'explaintext'   => '1',
-    'piprop'        => 'thumbnail',
-    'pithumbsize'   => '640',
-    'titles'        => $sci,
-], '', '&', PHP_QUERY_RFC3986);
-$raw = @file_get_contents($url, false, $ctx);
-if ($raw === false) {
-    echo json_encode(['extract' => null, 'thumbnail' => null]);
-    exit;
-}
-$j = json_decode($raw, true);
-if (!is_array($j)) {
-    echo json_encode(['extract' => null, 'thumbnail' => null]);
-    exit;
+// Try the configured language Wikipedia first, falling back to English.
+$preferredLang = wikiPreferredLang();
+$langs = $preferredLang !== 'en' ? [$preferredLang, 'en'] : ['en'];
+$wikiHost = 'en.wikipedia.org';
+$page = null;
+$extract = null;
+
+foreach ($langs as $lang) {
+    $candidateHost = $lang . '.wikipedia.org';
+    $url = 'https://' . $candidateHost . '/w/api.php?' . http_build_query([
+        'action'        => 'query',
+        'format'        => 'json',
+        'formatversion' => '2',
+        'redirects'     => '1',
+        'prop'          => 'extracts|pageimages',
+        'exintro'       => '1',
+        'explaintext'   => '1',
+        'piprop'        => 'thumbnail',
+        'pithumbsize'   => '640',
+        'titles'        => $sci,
+    ], '', '&', PHP_QUERY_RFC3986);
+    $raw = @file_get_contents($url, false, $ctx);
+    if ($raw === false) {
+        continue;
+    }
+    $j = json_decode($raw, true);
+    if (!is_array($j)) {
+        continue;
+    }
+    $candidatePage = $j['query']['pages'][0] ?? null;
+    if (!is_array($candidatePage) || !empty($candidatePage['missing'])) {
+        continue;
+    }
+    $candidateExtract = isset($candidatePage['extract']) && is_string($candidatePage['extract'])
+        ? cleanWikiLead($candidatePage['extract'])
+        : '';
+    if ($candidateExtract === '') {
+        continue;
+    }
+    $wikiHost = $candidateHost;
+    $page = $candidatePage;
+    $extract = $candidateExtract;
+    break;
 }
 
-$page = $j['query']['pages'][0] ?? null;
 if (!is_array($page)) {
     echo json_encode(['extract' => null, 'thumbnail' => null]);
     exit;
@@ -552,9 +599,6 @@ if ($thumb) {
     }
 }
 
-$extract = isset($page['extract']) && is_string($page['extract'])
-    ? cleanWikiLead($page['extract'])
-    : null;
 $pageTitle = isset($page['title']) && is_string($page['title']) ? $page['title'] : null;
 $aboutSource = $extract ?? '';
 $initialParagraphs = $aboutSource ? fieldGuideParagraphs($aboutSource) : [];
@@ -564,7 +608,7 @@ $initialLength = textLength(implode(' ', $initialParagraphs));
 // lead. Pull the beginning of the article in those cases so the second About
 // paragraph can carry actual field marks or behavior rather than filler.
 if ($pageTitle && $extract && $initialLength < 360) {
-    $expandedUrl = 'https://en.wikipedia.org/w/api.php?' . http_build_query([
+    $expandedUrl = 'https://' . $wikiHost . '/w/api.php?' . http_build_query([
         'action'          => 'query',
         'format'          => 'json',
         'formatversion'   => '2',
@@ -592,7 +636,7 @@ if ($pageTitle && $extract && $initialLength < 360) {
 // Finch is one). Only then, read the article's named field-description section.
 $initialDistinctive = $aboutSource ? distinctiveFieldMarks($aboutSource) : [];
 if (!$initialDistinctive && $pageTitle) {
-    $descriptionSection = wikiDescriptionSection($pageTitle, $ctx);
+    $descriptionSection = wikiDescriptionSection($pageTitle, $ctx, $wikiHost);
     if ($descriptionSection !== '') {
         $aboutSource .= "\n" . $descriptionSection;
     }
@@ -613,7 +657,7 @@ $paragraphs = $fitted['paragraphs'];
 $distinctiveSentences = $fitted['distinctive'];
 $distinctive = $distinctiveSentences ? implode(' ', $distinctiveSentences) : null;
 $sourceUrl = $pageTitle
-    ? 'https://en.wikipedia.org/wiki/' . str_replace('%2F', '/', rawurlencode(str_replace(' ', '_', $pageTitle)))
+    ? 'https://' . $wikiHost . '/wiki/' . str_replace('%2F', '/', rawurlencode(str_replace(' ', '_', $pageTitle)))
     : null;
 
 echo json_encode([
