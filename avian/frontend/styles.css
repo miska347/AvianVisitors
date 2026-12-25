@@ -52,6 +52,10 @@
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; padding: 0; height: 100%; background: var(--paper); color: var(--ink); }
+  :root[data-transparent="1"],
+  :root[data-transparent="1"] body {
+    background: transparent !important;
+  }
   body {
     font-family: ui-serif, "Iowan Old Style", "Apple Garamond", Georgia, serif;
     -webkit-font-smoothing: antialiased;
