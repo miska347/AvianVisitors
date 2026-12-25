@@ -59,6 +59,7 @@ if [ ! -f /data/birds.db ]; then
   export BIRDNET_USER=birdnet
   
   cd /home/birdnet/BirdNET-Pi/scripts
+  rm -f /home/birdnet/BirdNET-Pi/scripts/birds.db
   bash createdb.sh
   
   # Move the database to /data

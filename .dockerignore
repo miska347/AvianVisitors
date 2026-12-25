@@ -17,3 +17,10 @@ birds.db
 logs/
 tests/.pytest_cache/
 data/
+scripts/*.db
+avian/avian
+docker-compose.override.yml
+avian/assets/_legacy/
+avian/assets/references/*
+!avian/assets/references/sparrow-blossom-single-v2.png
+!avian/assets/references/sparrow-blossom-pair-v2.png
