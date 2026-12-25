@@ -26,6 +26,11 @@ services:
       # Maps a local 'data' folder on the host for persistent database, recordings and configuration
       - ./data:/data
       # - ./asound.conf:/etc/asound.conf:ro
+    tmpfs:
+      # Keep continuous 15s raw WAV recordings, live spectrogram, and logs in RAM to protect SD card wear
+      - /data/BirdSongs/StreamData:size=100M,uid=1000,gid=1000,mode=0755
+      - /data/logs:size=64M,uid=1000,gid=1000,mode=0755
+      - /var/log/supervisor:size=16M
     logging:
       driver: "json-file"
       options:

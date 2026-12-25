@@ -95,6 +95,12 @@ mkdir -p $EXTRACTED/Charts
 mkdir -p $PROCESSED
 mkdir -p $RECS_DIR/StreamData
 
+# Keep live spectrogram PNG in StreamData (tmpfs) to avoid writing to SD card every 15s
+if [ -e "${EXTRACTED}/spectrogram.png" ] && [ ! -L "${EXTRACTED}/spectrogram.png" ]; then
+  rm -f "${EXTRACTED}/spectrogram.png"
+fi
+ln -sf "${RECS_DIR}/StreamData/spectrogram.png" "${EXTRACTED}/spectrogram.png"
+
 # Sync /etc/timezone and /etc/localtime (update_caddyfile.sh requires regular files matching byte-for-byte)
 TZ_NAME="${TZ:-}"
 if [ -z "$TZ_NAME" ] && [ -f /etc/timezone ]; then
