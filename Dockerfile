@@ -102,9 +102,8 @@ RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r /tmp/requirements.txt -r /tmp/avian/scripts/requirements.txt
 
 
-# Copy codebase
-COPY . /home/birdnet/BirdNET-Pi/
-RUN chown -R birdnet:birdnet /home/birdnet
+# Copy codebase directly as birdnet to avoid doubling image size via chown copy-up
+COPY --chown=birdnet:birdnet . /home/birdnet/BirdNET-Pi/
 
 # Set up mock scripts and configurations (copied to multiple bin paths to intercept absolute calls like /bin/systemctl)
 COPY docker/bin/systemctl /usr/local/bin/systemctl

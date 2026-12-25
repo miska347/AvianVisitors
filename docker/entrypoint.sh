@@ -126,6 +126,9 @@ update_caddyfile.sh avian-caddy-refresh
 educators_control.sh avian-educators
 EOF
 
+# Allow /data/birdnet.conf as a valid config target in Docker without modifying upstream scripts
+sed -i 's#"\$repo_dir/birdnet.conf"|/etc/birdnet/birdnet.conf)#"$repo_dir/birdnet.conf"|/etc/birdnet/birdnet.conf|/data/birdnet.conf)#' /usr/local/sbin/avian-admin-control
+
 install -o root -g root -m 0755 \
   "${my_dir}/avian/scripts/bundle_manager.py" /usr/local/sbin/avian-bundle-control
 install -o root -g root -m 0755 \
@@ -186,8 +189,7 @@ ln -fs $my_dir/scripts/todays_detections.php ${EXTRACTED}/
 ln -fs $my_dir/scripts/history.php ${EXTRACTED}/
 ln -fs $my_dir/scripts/weekly_report.php ${EXTRACTED}/
 
-# Ensure all workspace file permissions are correct
-chown -R birdnet:birdnet /home/birdnet/BirdNET-Pi
+# Ensure data directory permissions are correct (/home/birdnet/BirdNET-Pi is owned via COPY --chown)
 chown -R birdnet:birdnet /data
 
 # 5. Build/Configure Caddyfile using the project's own update_caddyfile.sh script

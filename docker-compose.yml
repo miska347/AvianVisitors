@@ -26,3 +26,8 @@ services:
       # Maps a local 'data' folder on the host for persistent database, recordings and configuration
       - ./data:/data
       # - ./asound.conf:/etc/asound.conf:ro
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
