@@ -4,13 +4,18 @@
 ACTION=""
 UNIT=""
 VALUE_ONLY=false
+QUIET=false
 PROPERTY=""
 
 # Parse arguments properly
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    is-active|is-enabled|start|stop|restart|reload-or-restart|enable|disable|status|cat|show)
+    is-active|is-enabled|is-failed|start|stop|restart|reload|reload-or-restart|try-reload-or-restart|daemon-reload|reset-failed|enable|disable|status|cat|show)
       ACTION="$1"
+      shift
+      ;;
+    -q|--quiet)
+      QUIET=true
       shift
       ;;
     -p|--property)
@@ -38,6 +43,10 @@ if [ -z "$ACTION" ]; then
   exit 1
 fi
 
+if [ "$ACTION" = "daemon-reload" ] || [ "$ACTION" = "reset-failed" ]; then
+  exit 0
+fi
+
 # Clean up unit name (remove .service suffix)
 UNIT_NAME=$(echo "$UNIT" | sed 's/\.service$//')
 
@@ -52,7 +61,7 @@ case "$UNIT_NAME" in
   chart_viewer) PROGRAM="chart_viewer" ;;
   icecast2) PROGRAM="icecast2" ;;
   caddy) PROGRAM="caddy" ;;
-  php8.4-fpm|php8.3-fpm|php8.2-fpm|php-fpm) PROGRAM="php-fpm" ;;
+  php*-fpm) PROGRAM="php-fpm" ;;
   *) PROGRAM="" ;;
 esac
 
@@ -67,7 +76,15 @@ if [ -z "$PROGRAM" ]; then
       if [ "$ACTION" = "cat" ]; then
         exit 1
       fi
-      echo "inactive"
+      if [ "$ACTION" = "is-active" ]; then
+        [ "$QUIET" = true ] || echo "inactive"
+        exit 3
+      fi
+      if [ "$ACTION" = "is-failed" ]; then
+        [ "$QUIET" = true ] || echo "inactive"
+        exit 1
+      fi
+      [ "$QUIET" = true ] || echo "inactive"
       exit 0
       ;;
   esac
@@ -76,30 +93,42 @@ fi
 case "$ACTION" in
   is-active)
     if [ -n "$PROGRAM" ]; then
-      STATUS=$(supervisorctl status "$PROGRAM" 2>/dev/null | awk '{print $2}')
-      if [ "$STATUS" = "RUNNING" ]; then
-        echo "active"
-      else
-        echo "inactive"
+      if [ -S /var/run/supervisor.sock ]; then
+        STATUS=$(supervisorctl status "$PROGRAM" 2>/dev/null | awk '{print $2}')
+        if [ "$STATUS" = "RUNNING" ]; then
+          [ "$QUIET" = true ] || echo "active"
+          exit 0
+        fi
+      elif [ "$PROGRAM" = "php-fpm" ] && pgrep -f 'php-fpm' >/dev/null 2>&1; then
+        [ "$QUIET" = true ] || echo "active"
+        exit 0
       fi
-    else
-      echo "inactive"
     fi
+    [ "$QUIET" = true ] || echo "inactive"
+    exit 3
+    ;;
+  is-failed)
+    [ "$QUIET" = true ] || echo "inactive"
+    exit 1
     ;;
   is-enabled)
-    echo "enabled"
+    [ "$QUIET" = true ] || echo "enabled"
     ;;
   status)
     if [ -n "$PROGRAM" ]; then
-      STATUS=$(supervisorctl status "$PROGRAM" 2>/dev/null | awk '{print $2}')
-      if [ "$STATUS" = "RUNNING" ]; then
+      if [ -S /var/run/supervisor.sock ]; then
+        STATUS=$(supervisorctl status "$PROGRAM" 2>/dev/null | awk '{print $2}')
+        if [ "$STATUS" = "RUNNING" ]; then
+          echo "Active: active (running)"
+          exit 0
+        fi
+      elif [ "$PROGRAM" = "php-fpm" ] && pgrep -f 'php-fpm' >/dev/null 2>&1; then
         echo "Active: active (running)"
-      else
-        echo "Active: inactive (dead)"
+        exit 0
       fi
-    else
-      echo "Active: inactive (dead)"
     fi
+    echo "Active: inactive (dead)"
+    exit 3
     ;;
   cat)
     # Exist 0 for whitelisted units
@@ -123,12 +152,23 @@ case "$ACTION" in
     fi
     ;;
   start)
+    [ ! -S /var/run/supervisor.sock ] && exit 0
     [ -n "$PROGRAM" ] && supervisorctl start "$PROGRAM"
     ;;
   stop)
+    [ ! -S /var/run/supervisor.sock ] && exit 0
     [ -n "$PROGRAM" ] && supervisorctl stop "$PROGRAM"
     ;;
+  reload|try-reload-or-restart)
+    [ ! -S /var/run/supervisor.sock ] && exit 0
+    if [ "$PROGRAM" = "caddy" ]; then
+      caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile || supervisorctl restart caddy
+    elif [ -n "$PROGRAM" ]; then
+      supervisorctl restart "$PROGRAM"
+    fi
+    ;;
   restart|reload-or-restart)
+    [ ! -S /var/run/supervisor.sock ] && exit 0
     [ -n "$PROGRAM" ] && supervisorctl restart "$PROGRAM"
     ;;
   enable)

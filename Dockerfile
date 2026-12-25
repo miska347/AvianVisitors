@@ -53,7 +53,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Create non-root user 'birdnet' and allow passwordless sudo
 RUN useradd -m -s /bin/bash -u 1000 birdnet && \
     usermod -aG audio,video birdnet && \
-    echo "birdnet ALL=(ALL) NOPASSWD: ALL" >> /etc/sudoers
+    usermod -aG birdnet caddy && \
+    usermod -aG caddy birdnet && \
+    echo "birdnet ALL=(ALL) NOPASSWD: ALL" >> /etc/sudoers && \
+    echo "caddy ALL=(root) NOPASSWD: /usr/local/sbin/avian-*" > /etc/sudoers.d/020_avian-admin && \
+    chmod 0440 /etc/sudoers.d/020_avian-admin
+
+# Create bundle sandbox account and root directories (matches scripts/install_services.sh)
+RUN useradd --system --user-group --home-dir /nonexistent --shell /usr/sbin/nologin avian-bundle && \
+    install -d -o root -g root -m 0755 /var/empty && \
+    install -d -o root -g root -m 0555 /var/empty/avian-bundle
 
 # Configure PHP-FPM to run as the 'birdnet' user (wildcard matches any installed php version)
 RUN sed -i 's/user = www-data/user = birdnet/g' /etc/php/*/fpm/pool.d/www.conf && \
@@ -61,7 +70,29 @@ RUN sed -i 's/user = www-data/user = birdnet/g' /etc/php/*/fpm/pool.d/www.conf &
     sed -i 's/listen.owner = www-data/listen.owner = birdnet/g' /etc/php/*/fpm/pool.d/www.conf && \
     sed -i 's/listen.group = www-data/listen.group = birdnet/g' /etc/php/*/fpm/pool.d/www.conf && \
     sed -i 's/;clear_env = no/clear_env = no/g' /etc/php/*/fpm/pool.d/www.conf && \
-    sed -i 's/;catch_workers_output = yes/catch_workers_output = yes/g' /etc/php/*/fpm/pool.d/www.conf
+    sed -i 's/;catch_workers_output = yes/catch_workers_output = yes/g' /etc/php/*/fpm/pool.d/www.conf && \
+    for pool_dir in /etc/php/[0-9]*.[0-9]*/fpm/pool.d; do \
+      [ -d "$pool_dir" ] || continue; \
+      version="${pool_dir#/etc/php/}"; \
+      version="${version%%/*}"; \
+      printf '%s\n' \
+        '[avian-bundle-export]' \
+        'user = caddy' \
+        'group = caddy' \
+        "listen = /run/php/avian-bundle-export-${version}.sock" \
+        'listen.owner = caddy' \
+        'listen.group = caddy' \
+        'listen.mode = 0600' \
+        'pm = ondemand' \
+        'pm.max_children = 2' \
+        'pm.process_idle_timeout = 10s' \
+        'pm.max_requests = 1' \
+        'request_terminate_timeout = 3700s' \
+        'request_terminate_timeout_track_finished = yes' \
+        'security.limit_extensions = .php' \
+        'clear_env = yes' \
+        > "${pool_dir}/zz-avian-bundle-export.conf"; \
+    done
 
 # Pre-install python packages for faster builds (leverages Docker cache layer)
 COPY requirements.txt /tmp/

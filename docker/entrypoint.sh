@@ -95,6 +95,78 @@ mkdir -p $EXTRACTED/Charts
 mkdir -p $PROCESSED
 mkdir -p $RECS_DIR/StreamData
 
+# Sync /etc/timezone and /etc/localtime (update_caddyfile.sh requires regular files matching byte-for-byte)
+TZ_NAME="${TZ:-}"
+if [ -z "$TZ_NAME" ] && [ -f /etc/timezone ]; then
+  TZ_NAME=$(tr -d '[:space:]' < /etc/timezone)
+fi
+if [ -z "$TZ_NAME" ] || [ ! -f "/usr/share/zoneinfo/$TZ_NAME" ]; then
+  TZ_NAME="UTC"
+fi
+rm -f /etc/timezone /etc/localtime
+printf '%s\n' "$TZ_NAME" > /etc/timezone
+chmod 0644 /etc/timezone
+cp "/usr/share/zoneinfo/$TZ_NAME" /etc/localtime
+
+# Install AvianVisitors control helpers and runtime state (matches install_avian_controls() without systemd-tmpfiles)
+while read -r source target; do
+  [ -f "${my_dir}/scripts/${source}" ] || continue
+  install -o root -g root -m 0755 \
+    "${my_dir}/scripts/${source}" "/usr/local/sbin/${target}"
+done <<'EOF'
+admin_control.sh avian-admin-control
+archive_control.sh avian-archive-control
+maintenance_control.sh avian-maintenance-control
+update_birdnet.sh avian-update-control
+reinstall_services.sh avian-service-refresh
+security_refresh.sh avian-security-refresh
+generation_runtime_control.sh avian-generation-runtime
+link_webroot.sh avian-link-webroot
+update_caddyfile.sh avian-caddy-refresh
+educators_control.sh avian-educators
+EOF
+
+install -o root -g root -m 0755 \
+  "${my_dir}/avian/scripts/bundle_manager.py" /usr/local/sbin/avian-bundle-control
+install -o root -g root -m 0755 \
+  "${my_dir}/scripts/avian-bundle" /usr/local/bin/avian-bundle
+install -d -o root -g root -m 0755 /usr/share/avian-visitors/bundles
+install -o root -g root -m 0644 \
+  "${my_dir}/avian/bundles/catalog-v1.json" \
+  /usr/share/avian-visitors/bundles/catalog-v1.json
+install -o root -g root -m 0644 \
+  "${my_dir}/avian/scripts/bundle_species.py" \
+  /usr/share/avian-visitors/bundles/bundle_species.py
+
+station_gid=$(id -g "$USER")
+install -d -o root -g root -m 0755 /run/lock
+for coordination_lock in \
+  /run/lock/avian-generation.lock /run/lock/avian-bundle-export.lock; do
+  if [ ! -e "$coordination_lock" ] && [ ! -L "$coordination_lock" ]; then
+    install -o root -g "$station_gid" -m 0660 /dev/null "$coordination_lock"
+  fi
+done
+
+install -d -o root -g root -m 0755 /var/lib/avian-visitors
+if [ ! -e /var/lib/avian-visitors/admin-auth.lock ] && [ ! -L /var/lib/avian-visitors/admin-auth.lock ]; then
+  install -o root -g root -m 0600 /dev/null /var/lib/avian-visitors/admin-auth.lock
+fi
+if [ ! -e /var/lib/avian-visitors/educators.lock ] && [ ! -L /var/lib/avian-visitors/educators.lock ]; then
+  install -o root -g caddy -m 0660 /dev/null /var/lib/avian-visitors/educators.lock
+fi
+
+# Configure and initialize bundles
+env -i LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin \
+  /usr/local/sbin/avian-bundle-control configure-station \
+  --user "$USER" --root "$my_dir" --json
+env -i HOME=/root LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin \
+  /usr/local/sbin/avian-bundle-control initialize --json
+[ -f /var/lib/avian-visitors/bundles-v1.enabled ] || \
+  install -o root -g root -m 0644 /dev/null /var/lib/avian-visitors/bundles-v1.enabled
+
+# Initialize admin auth state before rendering the Caddyfile
+/usr/local/sbin/avian-admin-control auth-state-init
+
 # Recreate symlinks for files expected by the dynamic PHP UI
 ln -fs $my_dir/exclude_species_list.txt $my_dir/scripts/
 ln -fs $my_dir/confirmed_species_list.txt $my_dir/scripts/
@@ -102,18 +174,7 @@ ln -fs $my_dir/include_species_list.txt $my_dir/scripts/
 ln -fs $my_dir/whitelist_species_list.txt $my_dir/scripts/
 ln -fs $my_dir/homepage/* ${EXTRACTED}/
 
-if [ -d $my_dir/avian ]; then
-  ln -fs $my_dir/avian ${EXTRACTED}/avian
-  ln -fs $my_dir/avian/frontend/index.html ${EXTRACTED}/index.html
-  ln -fs $my_dir/avian/frontend/styles.css ${EXTRACTED}/styles.css
-  ln -fs $my_dir/avian/frontend/apt.js    ${EXTRACTED}/apt.js
-  ln -fs $my_dir/avian/frontend/masks.json ${EXTRACTED}/masks.json
-  ln -fs $my_dir/avian/frontend/dims.json  ${EXTRACTED}/dims.json
-  ln -fs $my_dir/avian/assets/favicon.png  ${EXTRACTED}/favicon.png
-  ln -fs $my_dir/avian/assets/favicon.png  ${EXTRACTED}/favicon.ico
-else
-  ln -fs $my_dir/homepage/images/favicon.ico ${EXTRACTED}/
-fi
+/usr/local/sbin/avian-link-webroot "$my_dir" "$EXTRACTED" "$USER"
 
 ln -fs $my_dir/model/labels.txt ${my_dir}/scripts/
 ln -fs $my_dir/scripts ${EXTRACTED}/
@@ -131,9 +192,10 @@ chown -R birdnet:birdnet /data
 
 # 5. Build/Configure Caddyfile using the project's own update_caddyfile.sh script
 echo "Configuring Caddyfile..."
-# Make sure PHP-FPM socket directory exists
+# Make sure PHP-FPM socket directory exists and is usable by both birdnet and caddy pools
 mkdir -p /run/php
-chown -R birdnet:birdnet /run/php
+chown root:root /run/php
+chmod 0755 /run/php
 
 # Find installed PHP-FPM binary
 PHP_FPM_BIN=$(ls /usr/sbin/php-fpm* /usr/sbin/php*-fpm 2>/dev/null | head -n1)
@@ -153,7 +215,7 @@ bash /home/birdnet/BirdNET-Pi/scripts/update_caddyfile.sh
 
 # Stop the temporary php-fpm daemon
 pkill -f php-fpm || true
-rm -f /run/php/php*.sock
+rm -f /run/php/php*.sock /run/php/avian-bundle-export-*.sock
 sleep 1
 
 # 6. Check if a custom command was passed to the container
