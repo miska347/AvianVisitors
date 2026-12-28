@@ -14,7 +14,7 @@
   // with clean cutouts, so drop every cached copy.
   // Keep table and one-off art revisions separate from the library-wide
   // versions above. A corrected species should not evict every bird image.
-  var TABLE_VERSION = 'r15';
+  var TABLE_VERSION = 'r16';
   var BUNDLE_ASSETS_MAX_BYTES = 32 * 1024 * 1024;
   var BUNDLE_ASSETS_MAX_POSES = 10000;
   var BUNDLE_SCIENTIFIC_SLUG_MAX = 163;
@@ -32,7 +32,8 @@
   };
   var ART_REVISIONS = {
     'aphelocoma-woodhouseii': 'anatomy-1',
-    'emberiza-hortulana': 'fix-1'
+    'emberiza-hortulana': 'fix-1',
+    'phylloscopus-borealis': 'fix-1'
   };
   function artRevision(sci, fallback) {
     return ART_REVISIONS[slugify(String(sci || ''))] || fallback;
