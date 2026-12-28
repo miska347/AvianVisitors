@@ -13054,13 +13054,16 @@
 
   function renderAdminSystem() {
     adminBody.innerHTML = '<p style="font:11px ui-monospace,monospace;color:var(--ink-soft);text-align:center">loading...</p>';
-    var sequence = 0;
+    var requestView = adminViewGeneration;
+    var inFlight = false;
     function tick() {
-      var request = ++sequence;
+      if (inFlight || requestView !== adminViewGeneration || adminSect !== 'system') return;
+      inFlight = true;
       adminApi('./avian/api/birdnet-status.php?action=diag')
         .then(function (r) { return r.text().then(function (raw) { return { status: r.status, raw: raw }; }); })
         .then(function (res) {
-          if (request !== sequence) return;
+          inFlight = false;
+          if (requestView !== adminViewGeneration || adminSect !== 'system') return;
           var j = null;
           try { j = JSON.parse(res.raw); } catch (e) { }
           if (res.status !== 200 || !j) {
@@ -13073,7 +13076,8 @@
           wireAdminRestarts();
         })
         .catch(function (e) {
-          if (request !== sequence) return;
+          inFlight = false;
+          if (requestView !== adminViewGeneration || adminSect !== 'system') return;
           if (adminAuthCancelled(e)) return;
           adminBody.innerHTML = adminUnreachableHtml(e.message);
         });

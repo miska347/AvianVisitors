@@ -134,8 +134,8 @@ RUN chmod +x /usr/local/bin/systemctl /bin/systemctl /usr/bin/systemctl \
              /usr/local/bin/entrypoint.sh
 
 
-# Declare volume mount
-VOLUME /data
+# Declare volume mounts (persist /data and /var/lib/avian-visitors state)
+VOLUME ["/data", "/var/lib/avian-visitors"]
 
 # Expose ports: Caddy serves Web UI + proxies all background services through port 80
 EXPOSE 80

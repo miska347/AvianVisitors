@@ -6,6 +6,7 @@ UNIT=""
 VALUE_ONLY=false
 QUIET=false
 PROPERTY=""
+SUPERVISOR_SOCK="${SUPERVISOR_SOCK:-/var/run/supervisor.sock}"
 
 # Parse arguments properly
 while [[ $# -gt 0 ]]; do
@@ -90,16 +91,46 @@ if [ -z "$PROGRAM" ]; then
   esac
 fi
 
+supervisor_rpc() {
+  local body="$1"
+  [ -S "$SUPERVISOR_SOCK" ] || return 1
+  curl -fsS --http1.0 --max-time 2 --unix-socket "$SUPERVISOR_SOCK" \
+    -H 'Content-Type: text/xml' \
+    -d "$body" \
+    http://localhost/RPC2 2>/dev/null
+}
+
+supervisor_live() {
+  supervisor_rpc "<?xml version='1.0'?><methodCall><methodName>supervisor.getPID</methodName><params></params></methodCall>" >/dev/null
+}
+
+supervisor_state() {
+  local prog="$1" resp
+  resp=$(supervisor_rpc "<?xml version='1.0'?><methodCall><methodName>supervisor.getProcessInfo</methodName><params><param><value><string>${prog}</string></value></param></params></methodCall>") || return 1
+  printf '%s' "$resp" | tr -d '\r\n' | sed -n 's/.*<name>statename<\/name>[[:space:]]*<value><string>\([^<]*\)<\/string><\/value>.*/\1/p'
+  return 0
+}
+
 case "$ACTION" in
   is-active)
     if [ -n "$PROGRAM" ]; then
-      if [ -S /var/run/supervisor.sock ]; then
-        STATUS=$(supervisorctl status "$PROGRAM" 2>/dev/null | awk '{print $2}')
-        if [ "$STATUS" = "RUNNING" ]; then
-          [ "$QUIET" = true ] || echo "active"
-          exit 0
-        fi
-      elif [ "$PROGRAM" = "php-fpm" ] && pgrep -f 'php-fpm' >/dev/null 2>&1; then
+      if STATUS=$(supervisor_state "$PROGRAM"); then
+        case "$STATUS" in
+          RUNNING)
+            [ "$QUIET" = true ] || echo "active"
+            exit 0
+            ;;
+          FATAL|BACKOFF|EXITED)
+            [ "$QUIET" = true ] || echo "failed"
+            exit 3
+            ;;
+          *)
+            [ "$QUIET" = true ] || echo "inactive"
+            exit 3
+            ;;
+        esac
+      fi
+      if [ "$PROGRAM" = "php-fpm" ] && pgrep -f 'php-fpm' >/dev/null 2>&1; then
         [ "$QUIET" = true ] || echo "active"
         exit 0
       fi
@@ -116,13 +147,23 @@ case "$ACTION" in
     ;;
   status)
     if [ -n "$PROGRAM" ]; then
-      if [ -S /var/run/supervisor.sock ]; then
-        STATUS=$(supervisorctl status "$PROGRAM" 2>/dev/null | awk '{print $2}')
-        if [ "$STATUS" = "RUNNING" ]; then
-          echo "Active: active (running)"
-          exit 0
-        fi
-      elif [ "$PROGRAM" = "php-fpm" ] && pgrep -f 'php-fpm' >/dev/null 2>&1; then
+      if STATUS=$(supervisor_state "$PROGRAM"); then
+        case "$STATUS" in
+          RUNNING)
+            echo "Active: active (running)"
+            exit 0
+            ;;
+          FATAL|BACKOFF|EXITED)
+            echo "Active: failed"
+            exit 3
+            ;;
+          *)
+            echo "Active: inactive (dead)"
+            exit 3
+            ;;
+        esac
+      fi
+      if [ "$PROGRAM" = "php-fpm" ] && pgrep -f 'php-fpm' >/dev/null 2>&1; then
         echo "Active: active (running)"
         exit 0
       fi
@@ -152,15 +193,15 @@ case "$ACTION" in
     fi
     ;;
   start)
-    [ ! -S /var/run/supervisor.sock ] && exit 0
+    supervisor_live || exit 0
     [ -n "$PROGRAM" ] && supervisorctl start "$PROGRAM"
     ;;
   stop)
-    [ ! -S /var/run/supervisor.sock ] && exit 0
+    supervisor_live || exit 0
     [ -n "$PROGRAM" ] && supervisorctl stop "$PROGRAM"
     ;;
   reload|try-reload-or-restart)
-    [ ! -S /var/run/supervisor.sock ] && exit 0
+    supervisor_live || exit 0
     if [ "$PROGRAM" = "caddy" ]; then
       caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile || supervisorctl restart caddy
     elif [ -n "$PROGRAM" ]; then
@@ -168,7 +209,7 @@ case "$ACTION" in
     fi
     ;;
   restart|reload-or-restart)
-    [ ! -S /var/run/supervisor.sock ] && exit 0
+    supervisor_live || exit 0
     [ -n "$PROGRAM" ] && supervisorctl restart "$PROGRAM"
     ;;
   enable)

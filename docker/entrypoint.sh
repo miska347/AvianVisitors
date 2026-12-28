@@ -9,6 +9,9 @@ export my_dir=/home/birdnet/BirdNET-Pi
 export USER=birdnet
 export HOME=/home/birdnet
 
+# Clean stale supervisor socket/pidfile left behind by a previous container run
+rm -f /var/run/supervisor.sock /var/run/supervisord.pid
+
 # Create logs directory on the host/mount
 mkdir -p /data/logs
 chown -R birdnet:birdnet /data/logs
@@ -178,8 +181,9 @@ env -i HOME=/root LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin \
 # Required by avian/api/bundle-runtime.php for /avian/api/bundle-assets.php and /avian/api/cutout.php
 chmod 0644 "${my_dir}/avian/frontend/dims.json" "${my_dir}/avian/frontend/masks.json"
 art_revision_state=/var/lib/avian-visitors/included-art.revision
-if [ ! -f "$art_revision_state" ] || [ "$(stat -c '%s' "$art_revision_state" 2>/dev/null || echo 0)" -ne 65 ]; then
-  art_rev=$(cat "${my_dir}/avian/frontend/dims.json" "${my_dir}/avian/frontend/masks.json" | sha256sum | awk '{print $1}')
+art_rev=$(cat "${my_dir}/avian/frontend/dims.json" "${my_dir}/avian/frontend/masks.json" | sha256sum | awk '{print $1}')
+if [ ! -f "$art_revision_state" ] || [ -L "$art_revision_state" ] || [ "$(cat "$art_revision_state" 2>/dev/null || true)" != "$art_rev" ]; then
+  rm -f "$art_revision_state"
   install -o root -g "$station_gid" -m 0660 /dev/null "$art_revision_state"
   printf '%s\n' "$art_rev" > "$art_revision_state"
 fi
@@ -227,15 +231,26 @@ echo "Using PHP-FPM binary: $PHP_FPM_BIN"
 # Create generic symlink for supervisord
 ln -sf "$PHP_FPM_BIN" /usr/local/bin/php-fpm
 
+# Clean any stale PHP-FPM sockets/pidfiles before starting temporary php-fpm
+rm -f /run/php/php*.sock /run/php/avian-bundle-export-*.sock /run/php/php*.pid
+
 # Start PHP-FPM temporarily so update_caddyfile.sh can detect the socket path
 /usr/local/bin/php-fpm -D
+
+# Wait briefly for both PHP-FPM sockets to appear before running update_caddyfile.sh
+for _ in $(seq 1 50); do
+  if compgen -G '/run/php/php*-fpm.sock' >/dev/null && compgen -G '/run/php/avian-bundle-export-*.sock' >/dev/null; then
+    break
+  fi
+  sleep 0.1
+done
 
 # Run the update_caddyfile.sh script as root (it internally runs caddy validate/format)
 bash /home/birdnet/BirdNET-Pi/scripts/update_caddyfile.sh
 
 # Stop the temporary php-fpm daemon
 pkill -f php-fpm || true
-rm -f /run/php/php*.sock /run/php/avian-bundle-export-*.sock
+rm -f /run/php/php*.sock /run/php/avian-bundle-export-*.sock /run/php/php*.pid
 sleep 1
 
 # 6. Check if a custom command was passed to the container
